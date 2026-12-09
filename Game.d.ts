@@ -24,6 +24,7 @@ import { GameResultRegistry } from '@civ-clone/core-turn-based-game/GameResultRe
 import { GeneratorRegistry } from '@civ-clone/core-world-generator/GeneratorRegistry';
 import { GoodyHutRegistry } from '@civ-clone/core-goody-hut/GoodyHutRegistry';
 import { Engine } from '@civ-clone/core-engine/Engine';
+import { Extension } from './Extension';
 import { IRng } from '@civ-clone/core-random';
 import { InteractionRegistry } from '@civ-clone/core-diplomacy/InteractionRegistry';
 import { LandMassRegistry } from '@civ-clone/core-world/LandMassRegistry';
@@ -198,6 +199,7 @@ export declare class Game {
   readonly rng: IRng;
   readonly turn: Turn;
   readonly year: Year;
+  private readonly _extensions;
   /**
    * `adopted` lets a game take ownership of registries that already exist,
    * which is what `defaultGame` uses to wrap the module singletons. Without it
@@ -207,8 +209,32 @@ export declare class Game {
    *
    * Constructed with no argument, a game gets its own of everything — which is
    * the point of the exercise.
+   *
+   * `options.extensions` does for extensions what `adopted` does for slots:
+   * each pair is a definition and the registry this game is to have for it, in
+   * place of one of its own, as `madeExtensions()` lists them. A game made to
+   * load a save into takes the `classes` extensions of the game it is made from
+   * this way (`gameForLoad`). Slots alone carry no extension: a game made from
+   * `{ ...defaultSlots }` starts with every extension its own, and empty.
    */
-  constructor(adopted?: Partial<GameSlots>);
+  constructor(
+    adopted?: Partial<GameSlots>,
+    options?: {
+      extensions?: Iterable<readonly [Extension<any>, unknown]>;
+    }
+  );
+  /**
+   * This game's own of an extension (`defineExtension`): made the first time it is asked for, and the same one every
+   * time after. A `new Game()` therefore starts with every extension empty, as it does every slot.
+   */
+  extension<T>(extension: Extension<T>): T;
+  /**
+   * The extensions this game has made its own of, each with it, in the order they were made. One only defined, because
+   * some module was imported, isn't here until something asks this game for it: saving reads this, so a game that
+   * never used a plugin's state writes none of it.
+   */
+  madeExtensions(): [extension: Extension<unknown>, value: unknown][];
+  private assertDefined;
   /**
    * Re-attach everything a hydrated entity did not get from the save.
    *

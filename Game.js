@@ -3,11 +3,9 @@ Object.defineProperty(exports, "__esModule", { value: true });
 exports.Game = void 0;
 const AIClientRegistry_1 = require("@civ-clone/core-ai-client/AIClientRegistry");
 const AdditionalDataRegistry_1 = require("@civ-clone/core-data-object/AdditionalDataRegistry");
-const AttributeRegistry_1 = require("@civ-clone/core-civilization/AttributeRegistry");
 const ClassRegistry_1 = require("@civ-clone/core-data-object/ClassRegistry");
-const Generator_1 = require("@civ-clone/core-world-generator/Generator");
 const AdvanceRegistry_1 = require("@civ-clone/core-science/AdvanceRegistry");
-const AttributeRegistry_2 = require("@civ-clone/core-civilization/AttributeRegistry");
+const AttributeRegistry_1 = require("@civ-clone/core-civilization/AttributeRegistry");
 const AvailableCityBuildItemsRegistry_1 = require("@civ-clone/core-city-build/AvailableCityBuildItemsRegistry");
 const AvailableDifficultyRegistry_1 = require("@civ-clone/core-difficulty/AvailableDifficultyRegistry");
 const AvailableGovernmentRegistry_1 = require("@civ-clone/core-government/AvailableGovernmentRegistry");
@@ -28,6 +26,8 @@ const GameResultRegistry_1 = require("@civ-clone/core-turn-based-game/GameResult
 const GeneratorRegistry_1 = require("@civ-clone/core-world-generator/GeneratorRegistry");
 const GoodyHutRegistry_1 = require("@civ-clone/core-goody-hut/GoodyHutRegistry");
 const Engine_1 = require("@civ-clone/core-engine/Engine");
+const Extension_1 = require("./Extension");
+const transientFields_1 = require("./transientFields");
 const core_random_1 = require("@civ-clone/core-random");
 const InteractionRegistry_1 = require("@civ-clone/core-diplomacy/InteractionRegistry");
 const LandMassRegistry_1 = require("@civ-clone/core-world/LandMassRegistry");
@@ -74,9 +74,18 @@ class Game {
      *
      * Constructed with no argument, a game gets its own of everything — which is
      * the point of the exercise.
+     *
+     * `options.extensions` does for extensions what `adopted` does for slots:
+     * each pair is a definition and the registry this game is to have for it, in
+     * place of one of its own, as `madeExtensions()` lists them. A game made to
+     * load a save into takes the `classes` extensions of the game it is made from
+     * this way (`gameForLoad`). Slots alone carry no extension: a game made from
+     * `{ ...defaultSlots }` starts with every extension its own, and empty.
      */
-    constructor(adopted = {}) {
-        var _a, _b, _c, _d, _e, _f, _g, _h, _j, _k, _l, _m, _o, _p, _q, _r, _s, _t, _u, _v, _w, _x, _y, _z, _0, _1, _2, _3, _4, _5, _6, _7, _8, _9, _10, _11, _12, _13, _14, _15, _16, _17, _18, _19, _20, _21, _22, _23, _24, _25, _26, _27, _28, _29, _30, _31, _32, _33, _34, _35, _36;
+    constructor(adopted = {}, options = {}) {
+        var _a, _b, _c, _d, _e, _f, _g, _h, _j, _k, _l, _m, _o, _p, _q, _r, _s, _t, _u, _v, _w, _x, _y, _z, _0, _1, _2, _3, _4, _5, _6, _7, _8, _9, _10, _11, _12, _13, _14, _15, _16, _17, _18, _19, _20, _21, _22, _23, _24, _25, _26, _27, _28, _29, _30, _31, _32, _33, _34, _35, _36, _37;
+        // The extensions this game has made its own of (`extension`), by name.
+        this._extensions = new Map();
         // `Engine` is per-game too: it carries the event stream a game runs on, so
         // two games sharing one would each see the other's turns start.
         this.engine = (_a = adopted.engine) !== null && _a !== void 0 ? _a : new Engine_1.Engine();
@@ -92,7 +101,7 @@ class Game {
         this.advances = (_g = adopted.advances) !== null && _g !== void 0 ? _g : new AdvanceRegistry_1.AdvanceRegistry();
         this.aiClients = (_h = adopted.aiClients) !== null && _h !== void 0 ? _h : new AIClientRegistry_1.AIClientRegistry();
         this.classes = (_j = adopted.classes) !== null && _j !== void 0 ? _j : new ClassRegistry_1.ClassRegistry();
-        this.attributes = (_k = adopted.attributes) !== null && _k !== void 0 ? _k : new AttributeRegistry_2.AttributeRegistry();
+        this.attributes = (_k = adopted.attributes) !== null && _k !== void 0 ? _k : new AttributeRegistry_1.AttributeRegistry();
         this.availableCityBuildItems =
             (_l = adopted.availableCityBuildItems) !== null && _l !== void 0 ? _l : new AvailableCityBuildItemsRegistry_1.AvailableCityBuildItemsRegistry();
         this.availableDifficulties =
@@ -175,6 +184,46 @@ class Game {
             (_34 = adopted.workedTiles) !== null && _34 !== void 0 ? _34 : new WorkedTileRegistry_1.WorkedTileRegistry(this.rules);
         this.worldPeace = (_35 = adopted.worldPeace) !== null && _35 !== void 0 ? _35 : new WorldPeaceRegistry_1.WorldPeaceRegistry();
         this.yields = (_36 = adopted.yields) !== null && _36 !== void 0 ? _36 : new YieldRegistry_1.YieldRegistry();
+        // Not one of the game's own keys, which stay exactly its slots for anything that reads or spreads them.
+        Object.defineProperty(this, '_extensions', { enumerable: false });
+        for (const [extension, value] of (_37 = options.extensions) !== null && _37 !== void 0 ? _37 : []) {
+            this.assertDefined(extension);
+            (0, Extension_1.assertHolds)(extension, value);
+            if (this._extensions.has(extension.name)) {
+                throw new TypeError(`The extension '${extension.name}' was given to this game twice.`);
+            }
+            this._extensions.set(extension.name, value);
+        }
+    }
+    /**
+     * This game's own of an extension (`defineExtension`): made the first time it is asked for, and the same one every
+     * time after. A `new Game()` therefore starts with every extension empty, as it does every slot.
+     */
+    extension(extension) {
+        this.assertDefined(extension);
+        if (!this._extensions.has(extension.name)) {
+            const value = extension.create(this);
+            (0, Extension_1.assertHolds)(extension, value);
+            this._extensions.set(extension.name, value);
+        }
+        return this._extensions.get(extension.name);
+    }
+    /**
+     * The extensions this game has made its own of, each with it, in the order they were made. One only defined, because
+     * some module was imported, isn't here until something asks this game for it: saving reads this, so a game that
+     * never used a plugin's state writes none of it.
+     */
+    madeExtensions() {
+        return [...this._extensions.keys()].map((name) => [
+            (0, Extension_1.extensionNamed)(name),
+            this._extensions.get(name),
+        ]);
+    }
+    assertDefined(extension) {
+        if ((0, Extension_1.extensionNamed)(extension.name) !== extension) {
+            throw new TypeError(`'${extension.name}' is not an extension this copy of core-game has defined. An extension is made with ` +
+                '`defineExtension`, and a handle from a second installed copy of core-game belongs to that copy.');
+        }
     }
     /**
      * Re-attach everything a hydrated entity did not get from the save.
@@ -221,87 +270,27 @@ class Game {
         // the one the renderer resolves, and the compile should not depend on which.
         const saveable = entity;
         const target = entity;
-        // 1. Collaborators the game holds. `_id` and `_keys` are transient but come
-        //    from the save rather than from here — they are bookkeeping, and the
-        //    hydrator sets them alongside the entity's id.
-        const collaborators = {
-            _additionalDataRegistry: this.additionalData,
-            _advanceRegistry: this.advances,
-            _availableCityBuildItemsRegistry: this.availableCityBuildItems,
-            _availableGovernmentRegistry: this.availableGovernments,
-            _cityBuildRegistry: this.cityBuilds,
-            _cityNamesRegistry: this.cityNames,
-            _cityRegistry: this.cities,
-            _landMassRegistry: this.landMasses,
-            _playerResearchRegistry: this.playerResearch,
-            _playerTreasuryRegistry: this.playerTreasuries,
-            // Two spellings of one thing, both present in the engine.
-            _ruleRegistry: this.rules,
-            _rulesRegistry: this.rules,
-            _turn: this.turn,
-            // `core-unit-transport`'s `Transport` mixin, on every ship that can carry
-            //  units: the manifests of what each carries, and the rules for stowing.
-            _transportRegistry: this.transports,
-            _transportRuleRegistry: this.rules,
-            _unitRegistry: this.units,
-            _workedTileRegistry: this.workedTiles,
-            _year: this.year,
-            // `IRng` is callable, so a `() => number` field takes the game's
-            // generator directly and resumes the same stream.
-            _randomNumberGenerator: this.rng,
-        };
-        // 2. Caches, which need their *initialiser* rather than a collaborator —
-        //    the lazy guards are written against it, not against `undefined`.
-        const caches = {
-            _cache: () => new Map(),
-            _cachedSearch: () => new Map(),
-            _neighbours: () => [],
-            _tileCache: () => null,
-            _valueCache: () => null,
-            _yieldCache: () => new Map(),
-        };
-        // 3. Derived from the game *and* the entity's own restored state, so
-        //    neither table can express them.
-        const derived = {
-            // A civilisation's own attributes are a filtered view of the game's,
-            // which is exactly what its constructor builds.
-            _attributes: () => {
-                const attributes = new AttributeRegistry_1.AttributeRegistry();
-                attributes.register(...this.attributes.getByCivilization(saveable.sourceClass()));
-                return attributes;
-            },
-            // `World` never exposes its generator and uses it for two things:
-            // `generate()`, which a loaded world never calls, and `coordsToIndex`
-            // in `get(x, y)`, which depends only on the height and width. The
-            // generator's geometry (`getNeighbours`, `distanceFrom`) also depends on
-            // the grid, which the world saves as its topology id, so a plain
-            // `Generator` built from the saved height, width and topology id agrees
-            // with the world it belongs to. The original's class and other options
-            // matter only for regenerating.
-            //
-            // All three are read from the restored fields. `World.onHydrated`, which
-            // gives a world saved before topology ids were recorded its `'square'`,
-            // has not run yet, so such a world has no id here: it was square, so its
-            // generator is made square too.
-            _generator: () => {
-                var _a, _b, _c;
-                return new Generator_1.default((_a = target._height) !== null && _a !== void 0 ? _a : 0, (_b = target._width) !== null && _b !== void 0 ? _b : 0, { topologyId: (_c = target._topologyId) !== null && _c !== void 0 ? _c : 'square' });
-            },
-        };
         saveable.allTransient().forEach((field) => {
             if (field === '_id' || field === '_keys') {
                 return;
             }
-            if (field in collaborators) {
-                target[field] = collaborators[field];
+            if (field in transientFields_1.COLLABORATORS) {
+                target[field] = transientFields_1.COLLABORATORS[field](this);
                 return;
             }
-            if (field in caches) {
-                target[field] = caches[field]();
+            if (field in transientFields_1.CACHES) {
+                target[field] = transientFields_1.CACHES[field]();
                 return;
             }
-            if (field in derived) {
-                target[field] = derived[field]();
+            if (field in transientFields_1.DERIVED) {
+                target[field] = transientFields_1.DERIVED[field](this, saveable, target);
+                return;
+            }
+            // An extension's own registry, for the entities that hold it: made here if this game hasn't one yet, as loading
+            //  into a fresh game is the usual first ask.
+            const extension = (0, Extension_1.extensionFilling)(field);
+            if (extension !== null) {
+                target[field] = this.extension(extension);
             }
         });
     }
@@ -341,7 +330,9 @@ class Game {
             throw new TypeError(`Game.inject left ${saveable.constructor.name}.${missed.join(', ')} ` +
                 'undefined. A transient field has no source here, so a loaded game ' +
                 'would read it as `undefined` rather than fail. Add it to the ' +
-                'collaborator, cache or derived table in `Game.inject`.');
+                'collaborator, cache or derived table in `transientFields.ts`, or, for a ' +
+                'registry a package outside the core owns, name it as the ' +
+                '`collaborator` of its `defineExtension`.');
         }
     }
 }
